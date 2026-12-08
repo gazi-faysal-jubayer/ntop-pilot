@@ -7,6 +7,11 @@ Built and verified against **nTop 5.26.2** on Windows.
 - **Run**: headless with `ntopcl`, including sweeps in a single nTop process.
 - **GUI**: open a notebook in nTop, only when you ask.
 
+<p align="center">
+  <a href="https://youtu.be/C7xn3F948og"><img src="assets/video-thumbnail.jpg" alt="Watch the ntop-pilot video on YouTube" width="640"></a><br>
+  <a href="https://youtu.be/C7xn3F948og">▶ Watch the 25-second video</a>
+</p>
+
 ## Install
 
 ```powershell
