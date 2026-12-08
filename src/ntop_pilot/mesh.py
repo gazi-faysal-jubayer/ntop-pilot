@@ -31,6 +31,21 @@ def _obj(data):
     return np.array(verts, dtype=np.float64).reshape(-1, 3), np.array(faces, dtype=np.int64).reshape(-1, 3)
 
 
+def _parts(f, n):
+    """Separate bodies = connected components over shared vertices (min-label hooking + pointer jumping)."""
+    lab, idx = np.arange(n), f.ravel()
+    while True:
+        low = np.repeat(lab[f].min(axis=1), 3)
+        new = lab.copy()
+        np.minimum.at(new, idx, low)
+        np.minimum.at(new, lab[idx], low)  # hook the old labels too, so whole groups merge per round
+        while not np.array_equal(new, new[new]):
+            new = new[new]
+        if np.array_equal(new, lab):
+            return int(len(np.unique(lab[idx])))
+        lab = new
+
+
 def mesh_check(path):
     path = Path(path)
     if not path.is_file():
@@ -52,7 +67,7 @@ def mesh_check(path):
     area = float(np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum() / 2)
     lo, hi = v[np.unique(f)].min(0), v[np.unique(f)].max(0)
     r = lambda a: [round(float(x), 6) for x in a]
-    out = {"file": str(path), "triangles": int(len(f)), "watertight": oriented, "bbox_min": r(lo), "bbox_max": r(hi),
+    out = {"file": str(path), "triangles": int(len(f)), "watertight": oriented, "parts": _parts(f, len(v)), "bbox_min": r(lo), "bbox_max": r(hi),
            "size": r(hi - lo), "area": round(area, 6), "units": "as exported (file units)"}
     if oriented:
         out["volume"] = round(abs(vol), 6)

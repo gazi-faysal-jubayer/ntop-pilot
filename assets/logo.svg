@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 120" width="440" height="120" role="img" aria-label="ntop-pilot">
+  <title>ntop-pilot</title>
+  <!-- mid-tone colours so the mark reads on light and dark pages -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- a parametric block, drawn as an isometric box -->
+    <path d="M60 14 L104 38 L104 84 L60 108 L16 84 L16 38 Z" stroke="#14a3a0" stroke-width="6"/>
+    <path d="M16 38 L60 62 L104 38 M60 62 L60 108" stroke="#14a3a0" stroke-width="4" opacity=".55"/>
+    <!-- the lattice wave running through it -->
+    <path d="M4 68 C22 40 38 40 60 62 S98 86 116 56" stroke="#f2792b" stroke-width="7"/>
+  </g>
+  <circle cx="116" cy="56" r="6" fill="#f2792b"/>
+  <text x="142" y="74" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="46" font-weight="700" letter-spacing="-1">
+    <tspan fill="#14a3a0">ntop</tspan><tspan fill="#8a94a3">-pilot</tspan>
+  </text>
+</svg>

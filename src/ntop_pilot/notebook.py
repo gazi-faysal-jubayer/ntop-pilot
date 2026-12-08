@@ -118,6 +118,23 @@ class Cascade(PilotError):
 _loose = lambda s: re.sub(r"[\s_]+", "", str(s)).lower()  # names equal up to case, spaces and underscores
 
 
+_fn_block = lambda b: bool(b.get("func")) and not b["func"].startswith("core.")
+VIEW = {"attributes": [{"id": 11, "name": "display_mode", "type": 2, "value": 0},  # one visible block, as nTop 5.26 stores it
+                       {"id": 13, "name": "color", "type": 5, "value": [0.7239000201225281, 0.7239000201225281, 0.7239000201225281, 1.0]},
+                       {"id": 14, "name": "transparency", "type": 1, "value": 0}, {"id": 15, "name": "opacity", "type": 3, "value": 50}],
+        "modelId": -1, "opacity": 0.5, "transparent": False, "visible": True, "wireframe": False}
+
+
+def is_heavy(b):
+    """Meshing, FE meshing, analysis and optimisation: the blocks nTop's own notebooks keep in Manual Run Mode
+    (stored as paust 1). A block the user put in that mode counts too."""
+    return _fn_block(b) and (b["type"] in ("mesh", "fe_mesh") or b["type"].endswith("_result") or b.get("paust") == 1)
+
+
+def is_export(b):
+    return parse_sig(b.get("func") or "")[0].startswith("export")
+
+
 class Notebook:
     def __init__(self, path, ver=(5, 26, 2)):
         self.path, self.ver = Path(path), list(ver)
@@ -136,6 +153,7 @@ class Notebook:
         self.subs = {}        # custom blocks by display name: {k, func, names, types, out, defaults}
         self.new_chunks = []  # sfK chunks of custom blocks defined in this session
         self.cat, self.errors, self.notes, self.failed, self.suspects = {}, [], [], set(), []
+        self.show = []  # top-level block ids to make visible in the viewport
 
     @classmethod
     def open(cls, path):
@@ -233,6 +251,40 @@ class Notebook:
     def _drop(self, ids):
         self.fn["code"] = [b for b in self.fn["code"] if b["id"] not in ids]
         self.leaves = [x for x in self.leaves if int(x["id"]) not in ids]
+
+    def _cut(self, i):
+        """Take a top-level block and everything nested under it out of the notebook."""
+        at = self.top().index(i)
+        sub = self._subtree(i) | {i}
+        del self.root["inputs"][at]
+        self.sections["poles"] = [p - (p > at) for p in self.sections["poles"]]
+        self._drop(sub)
+        if self.fn.get("output") == i:
+            self.fn["output"], self.out_changed = -1, True
+
+    def run_copy(self, heavy=False):
+        """What a headless run executes -> (notebook, names left out). Heavy blocks and exports, with whatever
+        depends on them, are left out unless `heavy`; they are the user's to run in nTop. A heavy block the
+        output needs stays. Manual Run Mode is cleared in the copy, so what stays is sure to build."""
+        by, top = self.by_id, self.top()
+        need = self.upstream(self.fn["output"]) | {self.fn["output"]} if self.fn.get("output") in by else set()
+        parts = {t: self._subtree(t) | {t} for t in top}
+        cut = set() if heavy else {t for t in top if t not in need and any(is_heavy(by[i]) or is_export(by[i]) for i in parts[t])}
+        grew = True
+        while grew:  # and every block fed by one that is left out
+            more = {t for t in top if t not in cut and any(s["instanceId"] in cut for i in parts[t] for s in by[i]["inputs"])}
+            grew, cut = bool(more), cut | more
+        if not cut and not any(b.get("paust") for b in self.fn["code"]):
+            return self, []
+        nb = copy.copy(self)
+        nb.fn, nb.leaves, nb.sections, nb.show = copy.deepcopy(self.fn), list(self.leaves), copy.deepcopy(self.sections), []
+        names = [by[t]["name"] for t in top if t in cut]
+        for t in cut:
+            nb._cut(t)
+        for b in nb.fn["code"]:
+            if b.get("paust"):
+                b["paust"] = 0
+        return nb, names
 
     def _new_id(self):
         self._id = max([getattr(self, "_id", 0)] + [b["id"] for b in self.fn["code"]]) + 1
@@ -675,12 +727,7 @@ class Notebook:
         users = self._users(lambda s: s["instanceId"] == i, skip=sub)
         if users:
             raise PilotError(f"'{name}' is still used by {users}", "rewire or remove those blocks in the same spec", sec, name)
-        at = self.top().index(i)
-        del self.root["inputs"][at]
-        self.sections["poles"] = [p - (p > at) for p in self.sections["poles"]]
-        self._drop(sub)
-        if self.fn.get("output") == i:
-            self.fn["output"], self.out_changed = -1, True
+        self._cut(i)
 
     def _attempt(self, name, fn):
         """Run one unit of a spec. A failure is recorded and its name marked, so later items that depend
@@ -711,6 +758,8 @@ class Notebook:
         if "block" in item:
             inner = self._block(item, cat, "_" + name, sec, name)
             src, type_ = slot(inner, name=name), self.by_id[inner]["type"]
+            ib = self.by_id[inner]  # Manual Run Mode: nTop builds it only when the user clicks
+            ib["paust"] = int(bool(item.get("manual", is_heavy(ib))))
         elif "expr" in item:
             src, type_ = self._expr(item["expr"], cat, name, sec), "real"
         elif "value" in item:  # a named constant with units
@@ -741,9 +790,10 @@ class Notebook:
         self.suspects, self.errors, self.notes, self.failed, self.cat = [], [], [], set(), cat
         self.created_from = max(b["id"] for b in self.fn["code"]) + 1  # blocks with ids from here on are this spec's
         changed = []
-        unknown = set(spec) - {"inputs", "sections", "output", "remove", "blocks"}
+        unknown = set(spec) - {"inputs", "sections", "output", "remove", "blocks", "show"}
         if unknown:
-            raise PilotError(f"unknown spec keys {sorted(unknown)}", "allowed: inputs, blocks, sections, output, remove")
+            raise PilotError(f"unknown spec keys {sorted(unknown)}", "allowed: inputs, blocks, sections, output, remove, show")
+        fresh = not self.top()
         if self.ver[0] < 5:
             raise PilotError(f"this notebook was saved by nTop {'.'.join(map(str, self.ver))}", "open and re-save it in your current nTop, then edit the re-saved file")
         for it in spec.get("inputs", []):
@@ -770,9 +820,26 @@ class Notebook:
         for name in spec.get("blocks", {}):
             if name in self.subs and name not in self.failed and not any(b["func"] == self.subs[name]["func"] for b in self.fn["code"]) and not self.errors:
                 self.errors.append(PilotError(f"custom block '{name}' is never used", f'call it from a section item: {{"name": ..., "block": "{name}", "in": [...]}}', f"custom block {name}").info)
+        for name in spec.get("show", []):
+            self._attempt(None, lambda: self._show(name))
+        if fresh and "show" not in spec and not self.errors:  # a new notebook never opens with an empty viewport
+            by, conv = self.by_id, {tuple(c) for c in cat["conv"]}
+            solid = [t for t in self.top() if (by[t]["type"] == "implicit" or (by[t]["type"], "implicit") in conv)
+                     and (self.where(t)[0] or "") not in SECTIONS[4:]]
+            self.show = solid[-1:]
+        if self.show:
+            changed.append("show=" + ",".join(self.by_id[i]["name"] for i in self.show))
         if self.errors:
             raise PilotError.many(self.errors)
         return changed
+
+    def _show(self, name):
+        if name in self.failed:
+            raise Cascade(f"'{name}' failed earlier", "fix that first")
+        i = self.find(name)
+        if i is None:
+            raise PilotError(f"cannot show '{name}': not a named block", "use the name of a top-level block", "show", name)
+        self.show.append(i)
 
     @staticmethod
     def _canon(key):
@@ -809,6 +876,15 @@ class Notebook:
             fn["dependencies"] = sorted(set(fn.get("dependencies") or []) | used)
         return d["function"]
 
+    def _view(self, entries):
+        for i in self.show:
+            old = next((e for e in entries if e.get("id") == i and e.get("modelId", -1) == -1), None)
+            if old:
+                old["visible"] = True
+            else:
+                entries.append({**copy.deepcopy(VIEW), "id": i})
+        return entries
+
     def _fn_chunks(self, name):
         inp = "inp" if name == "main" else name + "inp"
         return [["ntopfn", name, PAD, write_fn(self.fn, self.leaves, self.blob)]] + \
@@ -822,7 +898,10 @@ class Notebook:
                "cache": lambda c: [empty_cache()],  # results of the old graph would be stale
                "open": lambda c: [jchunk("open", [])],
                "sections": lambda c: [jchunk("sections", self.sections)]}
-        # "view" (per-block display state, also for custom-block internals) is left exactly as nTop wrote it
+        # "view" (per-block display state, also for custom-block internals) is left exactly as nTop wrote it,
+        # apart from the blocks the spec asked to show
+        if self.show:
+            new["view"] = lambda c: [jchunk("view", self._view(json.loads(c[3] or b"[]")))]
         out = []
         for c in self.chunks:
             if re.fullmatch(r"inp\d+", c[1]):

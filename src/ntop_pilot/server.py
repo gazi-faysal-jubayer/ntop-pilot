@@ -24,6 +24,12 @@ derived values are expr items in section 1; sections in order 1 Derived paramete
 3 Features, 4 Shell / lattice / field-driven design, 5 Checks, 6 Export (skip unused); name blocks by
 purpose (wall_thickness); logic used more than once goes in spec.blocks as a custom block.
 Notebook inputs are the Inputs section; spec.output is the Output section.
+HEAVY WORK IS THE USER'S: meshing, FE, analysis, optimisation and export blocks are written in Manual Run Mode and
+are left out of every run and of apply's test run (listed under "manual"); the user runs them in nTop. Pass
+run(heavy=true) only when the user asks for that in their message. Never pick a mesh tolerance from memory:
+inspect gives this PC's RAM and threads; measure a small sample (one unit cell, output = mesh "face count")
+at a few tolerances, scale to the part, and keep the tolerance a notebook input.
+New notebooks show their last geometry block; spec.show names other blocks to make visible.
 RUN (default for existing notebooks): inspect, then run(notebook, inputs | sweep). Long runs return a job id.
 GUI: run(notebook, mode="gui") only when the user asks to look at it.
 Files are never overwritten: edits save name_v2.ntop, name_v3.ntop. Values are SI unless a unit is shown.
@@ -82,9 +88,9 @@ def outline(notebook: str, section: str | None = None):
 
 @tool
 def inspect(notebook: str):
-    """Inputs (type, default, min, max) and output of a notebook, plus whether it is open in nTop."""
+    """Inputs (type, default, min, max) and output of a notebook, whether it is open in nTop, and this PC's RAM/threads."""
     p = _path(notebook)
-    return {**Notebook.open(p).inspect(), "open_in_ntop": runner.is_open(p)}
+    return {**Notebook.open(p).inspect(), "open_in_ntop": runner.is_open(p), "machine": runner.machine()}
 
 
 def _preflight(nb, sets, name, seconds=150):
@@ -156,10 +162,11 @@ def _upgrade(nb, cat, warn, sets, before):
 def apply(notebook: str, spec: dict, run: str = "nominal"):
     """Create a notebook (new path) or edit one (saves name_vN.ntop) in one all-or-nothing call. Every spec problem
     is returned at once. The result is test-run in nTop first; if it fails to load or build at nominal, nothing is written.
+    Heavy blocks (mesh, FE, analysis, export) are written in Manual Run Mode and NOT test-run: see "manual" in the result.
     run: "nominal" or "limits" (nominal, all-min, all-max; a failed min/max is reported, the file is still written).
     spec = {inputs:[{name, value:"60 mm", min, max, desc, type?}], sections:{"1".."6":[item]}, output:name, remove:[name],
-            blocks:{custom_name:{inputs:[...], items:[item], output:name}}}  (blocks = reusable custom blocks, callable by name)
-    item = {name, block:id|signature|custom_name, in:[v,...] | {input name:v}} | {name, expr:"a + 2*b"} | {name, value:"1 kg/m^3"} (section 1)
+            blocks:{custom_name:{inputs:[...], items:[item], output:name}}, show:[name]}  (blocks = reusable custom blocks; show = visible in viewport)
+    item = {name, block:id|signature|custom_name, in:[v,...] | {input name:v}, manual?:bool} | {name, expr:"a + 2*b"} | {name, value:"1 kg/m^3"} (section 1)
     v = "name" | "name.property" | null (default) | true/false | enum id or label | [v,...] | {block,in} | {expr} | {text}"""
     path = _path(notebook, must_exist=False)
     cat = catalog.get()
@@ -196,7 +203,7 @@ def apply(notebook: str, spec: dict, run: str = "nominal"):
     with open(target, "xb") as f:  # "x": never overwrite; exactly the bytes nTop just ran
         f.write(data)
     out = {"file": str(target), "changed": changed, "job": job}
-    out.update({k: st[k] for k in ("state", "s", "output", "out", "runs", "files", "last", "note") if k in st})
+    out.update({k: st[k] for k in ("state", "s", "output", "out", "runs", "files", "last", "note", "manual", "manual_note") if k in st})
     if errs:  # nominal passed; these are min/max runs that failed: a design finding, not a file problem
         out["limit_errors"] = errs
     if warn:
@@ -208,15 +215,16 @@ def apply(notebook: str, spec: dict, run: str = "nominal"):
 
 @tool
 def run(notebook: str, inputs: dict | None = None, sweep: dict | list | str | None = None, mode: str = "run",
-        fresh: bool = False, wait: int = 60):
+        fresh: bool = False, wait: int = 60, heavy: bool = False):
     """Run a notebook headless. inputs {name:"70 mm"}; sweep "limits" | {name:[values]} (grid) | [{name:value}] (sets):
     one nTop process for all runs; a run that fails is reported and the others still return. Returns results, or a job
-    id if still running after `wait` s. Results are cached; fresh=true reruns. mode="gui" opens it in nTop (only when asked)."""
+    id if still running after `wait` s. Results are cached; fresh=true reruns. mode="gui" opens it in nTop (only when asked).
+    Meshing, analysis and export blocks are skipped and listed under "manual"; heavy=true runs them (only when the user asks)."""
     p = _path(notebook)
     if mode == "gui":
         return runner.gui(p)
     nb = Notebook.open(p)
-    return runner.execute(nb, runner.input_sets(nb, inputs, sweep), fresh, seconds=wait)[2]
+    return runner.execute(nb, runner.input_sets(nb, inputs, sweep), fresh, seconds=wait, heavy=heavy)[2]
 
 
 @tool
@@ -232,7 +240,7 @@ def job(id: str, action: str = "status", filter: str | None = None):
 
 @tool
 def mesh_check(file: str):
-    """Bounding box, volume, area and watertightness of an exported STL or OBJ."""
+    """Bounding box, volume, area, watertightness and number of separate parts of an exported STL or OBJ."""
     return _mesh_check(file)
 
 

@@ -5,9 +5,11 @@ ONE process fed "values" arrays. A job's folder name is the hash of notebook con
 which makes the folder the result cache as well.
 """
 import csv
+import ctypes
 import hashlib
 import itertools
 import json
+import os
 import re
 import subprocess
 import threading
@@ -84,6 +86,30 @@ def input_sets(nb, inputs=None, sweep=None):
     return sets
 
 
+def free_exports(nb, sets):
+    """Never export onto an existing file: a path wired into an export block that is taken (on disk or by
+    an earlier run of this sweep) becomes name_v2, _v3, ... A missing folder is created, so the export cannot fail on that."""
+    info = {d["name"]: d for d in nb.input_info()}
+    names = [it["name"] for it in nb.inputs]
+    exports = {names[s["modelInputIdx"]] for b in nb.fn["code"] if parse_sig(b.get("func") or "")[0].startswith("export")
+               for s in b["inputs"] if 0 <= s.get("modelInputIdx", -1) < len(names)}
+    out, taken = [dict(s) for s in sets], set()
+    for name in sorted(exports):
+        for s in out:
+            want = s.get(name) or info[name].get("default")
+            if not want:
+                continue
+            p, n = Path(want), 1
+            while p.exists() or str(p).lower() in taken:
+                n += 1
+                p = Path(want).with_name(f"{Path(want).stem}_v{n}{Path(want).suffix}")
+            taken.add(str(p).lower())
+            p.parent.mkdir(parents=True, exist_ok=True)
+            s[name] = str(p).replace("\\", "/")
+    keys = [n for n in names if any(n in s for s in out)]  # every run needs the same inputs, in notebook order
+    return [{n: s.get(n, info[n].get("default")) for n in keys} for s in out]
+
+
 def _payload(nb, sets):
     types = {d["name"]: d["type"] for d in nb.input_info()}
     out = []
@@ -123,11 +149,28 @@ def _meta(job, **update):
     return m
 
 
-def start(nb, sets, fresh=False, notebook=None):
-    """Start (or reuse) a job; returns its id. `notebook` overrides the file to run (apply's preflight copy)."""
+def machine():
+    """What this PC offers a heavy block: RAM, cores, and whether nTop's own GPU acceleration is switched on."""
+    class Mem(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(k, ctypes.c_ulonglong) for k in "total free a b c d e".split()]
+    m = Mem(size=ctypes.sizeof(Mem))
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    out = {"ram_gb": round(m.total / 2 ** 30, 1), "free_gb": round(m.free / 2 ** 30, 1), "threads": os.cpu_count()}
+    try:  # read only; this is nTop's own settings file
+        gpu = Path(os.environ["APPDATA"]) / "nTopology" / "settings" / "store" / "d_gpu.json"
+        out["ntop_gpu_acceleration"] = bool(json.loads(gpu.read_text(encoding="utf-8")).get("enable_gpu"))
+    except (OSError, KeyError, ValueError):
+        pass
+    return out
+
+
+def start(nb, sets, fresh=False, notebook=None, heavy=False):
+    """Start (or reuse) a job; returns its id. `notebook` overrides the file to run (apply's preflight copy).
+    Unless `heavy`, meshing, analysis and export blocks are left out of the run: they are the user's to run."""
     path = Path(notebook or nb.path)
+    lite, manual = nb.run_copy(heavy)
     payload = _payload(nb, sets)
-    job = _key(path, payload)
+    job = _key(path, {**payload, "heavy": True} if heavy else payload)
     d = JOBS / job
     if job in _procs and _procs[job].poll() is None:
         return job  # the same run is already in progress
@@ -137,13 +180,18 @@ def start(nb, sets, fresh=False, notebook=None):
     d.mkdir(parents=True, exist_ok=True)
     for f in ("out.json", "log.txt"):
         (d / f).unlink(missing_ok=True)
+    sets = free_exports(lite, sets)  # after the cache lookup, so repeating a finished run is still a cache hit
+    payload = _payload(nb, sets)
     (d / "in.json").write_text(json.dumps(payload), encoding="utf-8")
+    if lite is not nb:  # run the copy, never the user's file
+        path = d / "run.ntop"
+        path.write_bytes(lite.to_bytes())
     cmd = [str(NTOPCL), "-v", "2"] + (["-j", "in.json"] if payload["inputs"] else []) + ["-o", "out.json", str(path)]
     if not NTOPCL.exists():
         raise PilotError(f"ntopcl not found at {NTOPCL}", "set NTOP_DIR to your nTop install folder")
     log = open(d / "log.txt", "wb")
     p = _procs[job] = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, creationflags=_NOWIN)
-    (d / "meta.json").write_text(json.dumps({"notebook": str(nb.path), "sets": sets, "t0": time.time(), "pid": p.pid}), encoding="utf-8")
+    (d / "meta.json").write_text(json.dumps({"notebook": str(nb.path), "sets": sets, "t0": time.time(), "pid": p.pid, "manual": manual}), encoding="utf-8")
 
     def reap():
         code = p.wait()
@@ -170,13 +218,13 @@ def wait(job, seconds):
     return "exit" in _meta(job)
 
 
-def execute(nb, sets, fresh=False, notebook=None, seconds=60):
+def execute(nb, sets, fresh=False, notebook=None, seconds=60, heavy=False):
     """Run until finished or `seconds` -> (job, finished, status). Two things are handled here, not by the caller:
     nTop dying without a message is retried once; and a sweep run that fails is dropped and the rest rerun,
     because ntopcl returns no results at all for a sweep with one failed run."""
     sets, index, failed, notes, end, retried = list(sets), list(range(len(sets))), [], [], time.time() + seconds, False
     while True:
-        job = start(nb, sets, fresh, notebook)
+        job = start(nb, sets, fresh, notebook, heavy)
         done = wait(job, max(1, end - time.time()))
         st = status(job, nb)
         for e in st.get("errors", []):
@@ -267,6 +315,9 @@ def status(job, nb=None):
     if out["state"] == "running" and job not in _procs:
         out["state"] = "lost"  # started by an earlier server process
     out["s"] = round(m.get("t1", time.time()) - m["t0"], 1)
+    if m.get("manual"):
+        out["manual"] = m["manual"]
+        out["manual_note"] = "not run: heavy or export blocks, left for the user to run in nTop"
     lines = _log(job)
     if out["state"] == "running":
         out["last"] = lines[-1][:160] if lines else ""
