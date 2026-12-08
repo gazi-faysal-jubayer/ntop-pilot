@@ -156,5 +156,7 @@ To get the three STL files, in nTop: set `Target_RD` and its `Calib_Factor`, set
 `Specimen_Mesh`, then run `Stl_Export`. Afterwards `mesh_check(file)` should report size
 130 × 24 × 9.2 mm, `watertight: true` and `parts: 1`.
 
-**Not verified here:** how the notebook looks in the nTop window (pause icon, visible specimen),
-the meshing time and triangle count of the full part, and the STL checks.
+**Confirmed in the nTop window:** the notebook opens with `Specimen` visible, and `Specimen_Mesh`
+shows the pause icon and does not start by itself.
+
+**Not verified here:** the meshing time and triangle count of the full part, and the STL checks.
