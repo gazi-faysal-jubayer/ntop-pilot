@@ -19,6 +19,7 @@ CAT = {  # the few signatures the tests need, as harvested from nTop 5.26.2 note
             "2": {"type": "real", "units": {}, "value": {"isFinite": True, "units": {}, "val": 0.01}}}),
         **{f"{op}<real,real>": _sig("real") for op in ("add", "subtract", "multiply", "divide")},
         "shell<implicit,real>": _sig("implicit"), "shell<implicit,real_field>[5.24.0]": _sig("implicit"),
+        "export_mesh<file_path,mesh,unit_length_enum>": _sig("mesh_file_data"),
     },
 }
 SPEC = {
@@ -173,6 +174,25 @@ def test_mesh_check(tmp_path):
     (tmp_path / "open.stl").write_bytes(stl(faces[:-1]))
     r = mesh_check(tmp_path / "open.stl")
     assert not r["watertight"] and r["open_edges"] == 3 and "volume" not in r
+    v += [(x + 5, y, z) for x, y, z in v[:8]]  # a second cube that does not touch the first
+    (tmp_path / "two.stl").write_bytes(stl(faces + [(a + 8, b + 8, c + 8) for a, b, c in faces]))
+    assert mesh_check(tmp_path / "cube.stl")["parts"] == 1
+    r = mesh_check(tmp_path / "two.stl")
+    assert r["watertight"] and r["parts"] == 2  # closed, but not one object
+
+
+def test_exports_never_overwrite(tmp_path, cat):
+    out = (tmp_path / "stl" / "box.stl").as_posix()
+    spec = {**SPEC, "inputs": SPEC["inputs"] + [{"name": "out", "type": "file_path", "value": out}],
+            "sections": {**SPEC["sections"], "6": [{"name": "stl_export", "block": "export_mesh", "in": ["out", "box_body", "mm"]}]}}
+    nb = make(tmp_path, cat, spec)
+    assert runner.free_exports(nb, [{}]) == [{"out": out}] and (tmp_path / "stl").is_dir()  # the folder is made ready
+    (tmp_path / "stl" / "box.stl").write_bytes(b"old")
+    assert runner.free_exports(nb, [{}])[0]["out"].endswith("/box_v2.stl")
+    two = runner.free_exports(nb, [{"length": "50 mm", "out": out}, {"length": "70 mm", "out": out}])
+    assert [s["out"].rsplit("/", 1)[1] for s in two] == ["box_v2.stl", "box_v3.stl"] and list(two[0]) == ["length", "out"]
+    assert (tmp_path / "stl" / "box.stl").read_bytes() == b"old"
+    assert runner.free_exports(make(tmp_path, cat), [{"length": "50 mm"}]) == [{"length": "50 mm"}]  # no export block: untouched
 
 
 @pytest.mark.skipif(not NTOPCL.exists(), reason="ntopcl not installed")

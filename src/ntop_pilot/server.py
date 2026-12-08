@@ -24,6 +24,8 @@ derived values are expr items in section 1; sections in order 1 Derived paramete
 3 Features, 4 Shell / lattice / field-driven design, 5 Checks, 6 Export (skip unused); name blocks by
 purpose (wall_thickness); logic used more than once goes in spec.blocks as a custom block.
 Notebook inputs are the Inputs section; spec.output is the Output section.
+Every run executes every block, meshing and export included: check and calibrate first, add 6 Export last.
+An export path is a file_path input; a path that already exists is written as name_v2 (see "files").
 RUN (default for existing notebooks): inspect, then run(notebook, inputs | sweep). Long runs return a job id.
 GUI: run(notebook, mode="gui") only when the user asks to look at it.
 Files are never overwritten: edits save name_v2.ntop, name_v3.ntop. Values are SI unless a unit is shown.
@@ -232,7 +234,7 @@ def job(id: str, action: str = "status", filter: str | None = None):
 
 @tool
 def mesh_check(file: str):
-    """Bounding box, volume, area and watertightness of an exported STL or OBJ."""
+    """Bounding box, volume, area, watertightness and number of separate parts of an exported STL or OBJ."""
     return _mesh_check(file)
 
 
