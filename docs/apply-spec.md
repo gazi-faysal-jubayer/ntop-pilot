@@ -40,6 +40,9 @@ Part of [ntop-pilot](../README.md). One spec creates or edits a notebook in a si
 - **blocks** defines custom blocks for logic used more than once. Each is embedded in the
   notebook and called by name.
 - **output** is the notebook output. **remove** deletes inputs or blocks that nothing uses.
+- **show** lists blocks to make visible in the viewport. A new notebook shows its last geometry block.
+- **manual** on an item (`true`/`false`) sets nTop's Manual Run Mode for that block. Meshing, FE,
+  analysis and optimisation blocks get it by default; see [Behaviour](behaviour.md#heavy-work-is-yours-to-run).
 - Re-using an existing name redefines that block and keeps everything wired to it.
 
 Rules `apply` enforces: no number may be typed into a block input (make it an input or a derived

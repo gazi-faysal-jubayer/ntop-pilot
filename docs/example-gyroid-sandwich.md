@@ -97,39 +97,64 @@ with two sweeps (`run` with a list of input sets, one nTop process each, under a
 The volume is measured to a relative error of 0.002 (`Vol_Rel_Err`), which is larger than the
 remaining errors.
 
-## Step 3: add export, then write the files
+## Step 3: pick the mesh settings by measuring
 
-A second `apply` on the same notebook saves `_v2` and leaves the first file as it was:
+The guide asked for a 0.02 mm mesh tolerance. A first attempt at that never finished: it was stopped
+after 17 minutes and 3 GB. So the settings were measured on a small sample instead (a few unit cells,
+with the mesh's `face count` as the notebook output). Times are headless on a 6-core PC.
+
+| Sample: 4 cells, approximate thickness | Triangles | Mesh time |
+|---|---|---|
+| 0.2 mm | 531 k | 0.3 s |
+| 0.2 mm, Simplify | 53 k | 8.7 s |
+| 0.1 mm | 2.13 M | 1.5 s |
+| 0.1 mm, Simplify | 213 k | 36 s |
+| 0.05 mm | 8.55 M | 6.5 s |
+| 0.05 mm, Simplify | 855 k | 164 s |
+
+What the numbers say:
+
+- Triangles grow four times each time the tolerance is halved. Scaled to the part (about 20 times
+  the sample), 0.02 mm would be around a billion triangles, which explains the first attempt.
+- Simplify gives about ten times fewer triangles for about 25 times the meshing time.
+- The bigger cost is the unit cell's **Exact thickness**: one cell at 0.2 mm took 9.7 s with it on and
+  0.09 s with it off. Turning it off is not free, though: at the same `Wall_Thk` the relative
+  density dropped from 0.480 to 0.313, so the real wall is much thinner than the number says.
+  Recalibrated, the density is right again, but `Wall_Thk` is then only a tuning value.
+
+Chosen: Exact thickness stays on, so `Wall_Thk` is the real wall. `Mesh_Tol` is an input with
+default 0.3 mm and Simplify on, which the sample predicts at roughly half a million triangles for
+the part. That prediction is an extrapolation and was not run.
+
+## Step 4: add the mesh and export, for you to run
+
+A second `apply` on the same notebook saves a new version and leaves the first file as it was:
 
 ```json
 {
   "inputs": [
     {"name": "Calib_Factor", "value": "2.983"},
+    {"name": "Mesh_Tol", "value": "0.3 mm", "min": "0.05 mm", "max": "0.5 mm"},
+    {"name": "Simplify", "value": true},
     {"name": "Stl_Path", "type": "file_path", "value": "D:/work/stl/Gyroid_RD48.stl"}
   ],
   "sections": {
     "6": [
-      {"name": "Specimen_Mesh", "block": "implicit_to_mesh", "in": ["Specimen", "Mesh_Tol", null, null, null]},
+      {"name": "Specimen_Mesh", "block": "implicit_to_mesh", "in": ["Specimen", "Mesh_Tol", null, null, "Simplify"]},
       {"name": "Stl_Export", "block": "export_mesh", "in": ["Stl_Path", "Specimen_Mesh", "mm"]}
     ]
-  }
+  },
+  "show": ["Specimen"]
 }
 ```
 
-The other two densities are one `run` with explicit sets:
+The result lists `"manual": ["Specimen_Mesh", "Stl_Export"]`: neither was run. In the written
+notebook `Specimen_Mesh` is in Manual Run Mode and `Specimen` is visible. A headless run of all
+three densities still takes 44 s, because the mesh and export are not part of it.
 
-```json
-[
-  {"Target_RD": "0.42", "Calib_Factor": "3.008", "Stl_Path": "D:/work/stl/Gyroid_RD42.stl"},
-  {"Target_RD": "0.54", "Calib_Factor": "2.954", "Stl_Path": "D:/work/stl/Gyroid_RD54.stl"}
-]
-```
+To get the three STL files, in nTop: set `Target_RD` and its `Calib_Factor`, set `Stl_Path`, run
+`Specimen_Mesh`, then run `Stl_Export`. Afterwards `mesh_check(file)` should report size
+130 × 24 × 9.2 mm, `watertight: true` and `parts: 1`.
 
-## Step 4: check the files
-
-`mesh_check(file)` on each STL should report size 130 × 24 × 9.2 mm, `watertight: true` and
-`parts: 1` (the core fused to both face sheets).
-
-**Status: not measured yet.** `apply` saved the `_v2` notebook after nTop loaded and built the
-geometry, then returned a job id for the export. Meshing this lattice at 0.02 mm tolerance was
-still running after 17 minutes when this page was written, so the STL numbers are not in yet.
+**Not verified here:** how the notebook looks in the nTop window (pause icon, visible specimen),
+the meshing time and triangle count of the full part, and the STL checks.

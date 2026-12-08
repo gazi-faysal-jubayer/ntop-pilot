@@ -37,9 +37,9 @@ Paths and scan folders can be changed with [environment variables](docs/catalog.
 |---|---|
 | `search_blocks(query, refresh?)` | Top matches with exact signature, input names and types, output type, enum ids |
 | `outline(notebook, section?)` | Inputs, sections, one line per block; a section name gives full depth |
-| `inspect(notebook)` | Inputs with type, default, min, max; output; whether it is open in nTop |
+| `inspect(notebook)` | Inputs with type, default, min, max; output; whether it is open in nTop; this PC's RAM and threads |
 | `apply(notebook, spec, run?)` | Create or edit in one all-or-nothing call, test-run before anything is written |
-| `run(notebook, inputs \| sweep, mode?, fresh?, wait?)` | Headless run or sweep; returns results or a job id |
+| `run(notebook, inputs \| sweep, mode?, fresh?, wait?, heavy?)` | Headless run or sweep; returns results or a job id. Meshing and export blocks are left for you to run in nTop |
 | `job(id, action, filter?)` | `status`, `cancel`, or a filtered `log` |
 | `mesh_check(file)` | Bounding box, volume, area, watertight and number of separate parts for STL and OBJ |
 

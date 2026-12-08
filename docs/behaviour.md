@@ -31,6 +31,30 @@ The rule: it may normalise and retry, but it never guesses. Anything it changes 
 - The server tells Claude to mention a block, input, property, location or UI step only if a tool
   returned it, and to say so when it could not verify something.
 
+## Heavy work is yours to run
+
+Meshing, FE meshing, analysis, optimisation and export can take minutes and gigabytes, so the server
+does not start them.
+
+- `apply` writes meshing, FE, analysis and optimisation blocks in nTop's **Manual Run Mode**: they show
+  a pause icon and build only when you click. nTop's own documentation notebooks keep the same blocks
+  in that mode, which is where the stored flag comes from. Export blocks need no flag: in the nTop
+  window they already wait for their run button.
+- `run`, and the test run inside `apply`, execute a scratch copy without those blocks and without
+  anything that depends on them. They are listed under `manual` in the result. `apply` therefore does
+  **not** test-run them; only their signatures are known to be valid.
+- A heavy block that the notebook output depends on still runs, otherwise there would be no result.
+- `run(heavy=true)` runs everything, for when you ask for exactly that.
+- `"manual": true` or `false` on a spec item overrides the rule for that block.
+- `inspect` reports this PC's RAM, free RAM and threads, and whether nTop's GPU acceleration is on
+  (read from nTop's settings, never changed). nTop's docs tie GPU acceleration to implicit bodies;
+  nothing found says meshing or headless runs use it.
+- A new notebook opens with its last geometry block visible. `"show": [names]` in the spec makes
+  other blocks visible.
+
+Pick a mesh tolerance by measuring, not from memory: mesh a small sample (one unit cell, with the
+mesh's `face count` as the output) at a few tolerances, and scale to the part.
+
 ## Safety
 
 - Files are never overwritten. Editing `part.ntop` writes `part_v2.ntop`, then `part_v3.ntop`.
@@ -59,8 +83,8 @@ The rule: it may normalise and retry, but it never guesses. Anything it changes 
   for any run, so failed runs are dropped and the rest rerun automatically (up to three times).
 - A block that fails off the output path (an export, say) does not fail the run. Its error is
   still returned under `errors`, and only files written by that job are listed under `files`.
-- Every run executes every block, meshing and export included. Check and calibrate first, and add
-  the Export section last.
+- Heavy blocks are not part of a run (see Heavy work is yours to run), so a notebook with a mesh and
+  an export still answers in seconds.
 - Results are cached by notebook content and inputs. `fresh=true` forces a rerun.
 - `run` waits up to `wait` seconds (default 60), then returns a job id.
 - Reading a notebook skips its result cache chunk: `inspect` plus `outline` on a 694 MB notebook

@@ -20,6 +20,7 @@ CAT = {  # the few signatures the tests need, as harvested from nTop 5.26.2 note
         **{f"{op}<real,real>": _sig("real") for op in ("add", "subtract", "multiply", "divide")},
         "shell<implicit,real>": _sig("implicit"), "shell<implicit,real_field>[5.24.0]": _sig("implicit"),
         "export_mesh<file_path,mesh,unit_length_enum>": _sig("mesh_file_data"),
+        "implicit_to_mesh<implicit,real>": _sig("mesh"),
     },
 }
 SPEC = {
@@ -307,7 +308,7 @@ def test_sweep_survives_a_failed_run(tmp_path, cat, monkeypatch):
     nb = make(tmp_path, cat)
     calls = []
 
-    def fake_start(nb_, sets, fresh=False, notebook=None):
+    def fake_start(nb_, sets, fresh=False, notebook=None, heavy=False):
         calls.append([s["length"] for s in sets])
         return f"job{len(calls)}"
 
@@ -322,3 +323,41 @@ def test_sweep_survives_a_failed_run(tmp_path, cat, monkeypatch):
     job, done, st = runner.execute(nb, [{"length": "60 mm"}, {"length": "-5 mm"}, {"length": "80 mm"}])
     assert calls == [["60 mm", "-5 mm", "80 mm"], ["60 mm", "80 mm"]]  # one rerun, without the bad run
     assert len(st["runs"]) == 2 and st["failed_runs"][0]["run"] == 1 and "rerun" in st["notes"][0]
+
+
+HEAVY = {**SPEC, "inputs": SPEC["inputs"] + [{"name": "tol", "value": "0.1 mm"}, {"name": "out", "type": "file_path", "value": "C:/x/box.stl"}],
+         "sections": {**SPEC["sections"], "6": [{"name": "box_mesh", "block": "implicit_to_mesh", "in": ["box_body", "tol"]},
+                                                {"name": "stl_export", "block": "export_mesh", "in": ["out", "box_mesh", "mm"]}]}}
+
+
+def test_heavy_blocks_are_manual_and_left_out_of_runs(tmp_path, cat):
+    nb = make(tmp_path, cat, HEAVY)
+    flag = {b["name"]: b["paust"] for b in nb.fn["code"] if b["name"].startswith("_")}
+    assert flag["_box_mesh"] == 1 and flag["_stl_export"] == 0 and flag["_box_body"] == 0  # exports wait for a click anyway
+    lite, left = nb.run_copy()
+    assert left == ["box_mesh", "stl_export"]  # the export goes too: it depends on the mesh
+    names = {b["name"] for b in lite.fn["code"]}
+    assert "box_mesh" not in names and "_stl_export" not in names and "box_volume" in names
+    assert nb.find("box_mesh") is not None  # the notebook itself is untouched
+    assert Notebook.open(nb.path).run_copy(heavy=True)[1] == [] and not any(b["paust"] for b in nb.run_copy(heavy=True)[0].fn["code"])
+    assert make(tmp_path, cat).run_copy()[1] == []  # nothing heavy: the file itself is run
+    # a heavy block the output needs still runs, with Manual Run Mode cleared in the copy
+    need = make(tmp_path, cat, {**HEAVY, "output": "box_mesh"})
+    lite, left = need.run_copy()
+    assert left == ["stl_export"] and not any(b["paust"] for b in lite.fn["code"])
+    off = make(tmp_path, cat, {**HEAVY, "sections": {**SPEC["sections"], "6": [{"name": "box_mesh", "block": "implicit_to_mesh", "in": ["box_body", "tol"], "manual": False}]}})
+    assert not any(b["paust"] for b in off.fn["code"])
+
+
+def test_show_makes_blocks_visible(tmp_path, cat):
+    import json
+    view = lambda nb: {e["id"]: e["visible"] for e in json.loads(next(c[3] for c in nb.chunks if c[1] == "view"))}
+    nb = make(tmp_path, cat)
+    assert view(nb) == {nb.find("box_body"): True}  # a new notebook shows its last geometry block
+    nb.apply({"show": ["box_volume"]}, cat)
+    again = Notebook.open(tmp_path / "param_box.ntop")
+    again.apply({"show": ["box_volume"]}, cat)
+    (tmp_path / "v2.ntop").write_bytes(again.to_bytes())
+    assert view(Notebook.open(tmp_path / "v2.ntop")) == {nb.find("box_body"): True, nb.find("box_volume"): True}
+    with pytest.raises(PilotError):
+        Notebook.open(tmp_path / "param_box.ntop").apply({"show": ["nope"]}, cat)
